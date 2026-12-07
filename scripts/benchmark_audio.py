@@ -26,6 +26,13 @@ def peak_working_set():
     return counters.sizes[0] if success else None
 
 
+def process_cycles():
+    value = c.c_ulonglong()
+    process = c.windll.kernel32.GetCurrentProcess()
+    success = c.windll.kernel32.QueryProcessCycleTime(c.c_void_p(process), c.byref(value))
+    return value.value if success else None
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--output", default="CABLE Input (VB-Audio Virtual Cable)")
@@ -45,7 +52,7 @@ def main():
     with Stream(endpoint.id, rate, config) as render:
         for _ in range(6):
             render.write(feed)
-        start, cpu = time.perf_counter(), time.process_time()
+        start, cpu, cycles = time.perf_counter(), time.process_time(), process_cycles()
         render.start()
         while time.perf_counter() - start < opts.seconds:
             stats = render.metrics()
@@ -57,6 +64,7 @@ def main():
         end = time.perf_counter()
         stats = render.metrics()
         wall = end - start
+        last_cycles = process_cycles()
         print(json.dumps({
             "auralis_version": __version__, "platform": platform.platform(), "processor": platform.processor(),
             "endpoint": endpoint.label, "rate_hz": rate, "filters": len(filters), "seed": 240,
@@ -65,6 +73,8 @@ def main():
             "p95_processing_us_upper_bound": stats.percentile_us(.95), "max_processing_us": stats.max_us,
             "render_processing_percent_one_core": round(stats.total_us / (wall * 10000), 3),
             "process_cpu_percent_one_core": round((time.process_time() - cpu) / wall * 100, 3),
+            "process_cycles_per_delivered_frame": (round((last_cycles - cycles) / stats.frames, 1)
+                                                   if cycles is not None and last_cycles is not None and stats.frames else None),
             "process_peak_working_set_bytes": peak_working_set(), "underruns": stats.underruns,
             "limiter_frames": stats.clipped, "stream_latency_ms_reported": stats.latency_ms,
             "frames_delivered": stats.frames,

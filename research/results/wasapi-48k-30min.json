@@ -1,0 +1,21 @@
+{
+  "auralis_version": "0.1.0",
+  "platform": "Windows-11-10.0.22631-SP0",
+  "processor": "AMD64 Family 25 Model 116 Stepping 1, AuthenticAMD",
+  "endpoint": "CABLE Input (VB-Audio Virtual Cable)",
+  "rate_hz": 48000,
+  "filters": 10,
+  "seed": 240,
+  "elapsed_s": 1800.01,
+  "render_callbacks": 176369,
+  "p50_processing_us_upper_bound": 40,
+  "p95_processing_us_upper_bound": 40,
+  "max_processing_us": 410,
+  "render_processing_percent_one_core": 0.262,
+  "process_cpu_percent_one_core": 0.003,
+  "process_peak_working_set_bytes": 39350272,
+  "underruns": 0,
+  "limiter_frames": 0,
+  "stream_latency_ms_reported": 0.0,
+  "frames_delivered": 86400960
+}
