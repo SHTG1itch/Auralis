@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auralis"
+version = "0.1.0"
+description = "Offline Windows audio calibration and listening lab"
+requires-python = ">=3.11,<3.15"
+dependencies = ["numpy>=2.1,<3", "scipy>=1.14,<2", "PySide6-Essentials>=6.8,<7", "soundfile>=0.13,<1"]
+
+[project.gui-scripts]
+auralis = "auralis.desktop:main"
+
+[tool.setuptools.packages.find]
+include = ["auralis*"]
