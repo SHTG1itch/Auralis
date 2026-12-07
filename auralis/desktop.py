@@ -44,7 +44,7 @@ class Auralis(QMainWindow):
         self.endpoints = []
         self.preset = Preset()
         self.route_choice = ""
-        self.follows_default = True
+        self.session_bypass = None
         self.refresh_tick = 0
         self.last_metrics = None
         self.volume_db = -18
@@ -113,7 +113,7 @@ class Auralis(QMainWindow):
         self.source_label = label("No audio selected", "hint")
         self.source_label.setMinimumWidth(135)
         self.source_label.setMaximumWidth(230)
-        self.bypass = button("Bypass on", self.update_intent, "toggle")
+        self.bypass = button("Bypass on", self.click_bypass, "toggle")
         self.bypass.setCheckable(True)
         self.bypass.setChecked(True)
         self.level = QSlider(Qt.Orientation.Horizontal)
@@ -336,7 +336,6 @@ class Auralis(QMainWindow):
 
     def select_device(self):
         self.route_choice = self.output_choice.currentData() or ""
-        self.follows_default = not self.route_choice
         self.refresh_endpoints()
 
     def resolve_device(self, incoming):
@@ -357,8 +356,9 @@ class Auralis(QMainWindow):
             except (ValueError, TypeError, KeyError):
                 self.preset = Preset()
                 self.notify("Saved preset is invalid. The route will start in bypass.")
-            self.bypass.setChecked(not bool(incoming and (self.preset.filters or self.preset.preference_filters
-                                                        or self.preset.spatial or any(self.preset.delay_ms))))
+            correction = incoming and (self.preset.filters or self.preset.preference_filters
+                                       or self.preset.spatial or any(self.preset.delay_ms))
+            self.bypass.setChecked(not correction or bool(self.session_bypass))
             self.eq.set_preset(self.preset)
             self.preferences.route_changed()
             self.model.setText(self.preset.model)
@@ -383,7 +383,9 @@ class Auralis(QMainWindow):
             roles = ", ".join(name for i, name in enumerate(("Console", "Multimedia", "Communications")) if endpoint.roles & (1 << i))
             self.device_details.setText(f"{endpoint.description} · {endpoint.channels} channels\nDefault roles: {roles or 'None'}\n"
                                         f"Endpoint: {endpoint.id}\nContainer: {endpoint.container or 'Unavailable'}"
-                                        + (f"\nPnP: {endpoint.instance}" if endpoint.instance else ""))
+                                        + (f"\nPnP: {endpoint.instance}" if endpoint.instance else "")
+                                        + ("\nBluetooth buffering varies. A headset microphone can switch Windows to a lower-quality profile."
+                                           if endpoint.transport == "Bluetooth" else ""))
         else:
             self.device_details.setText("No active output endpoint.")
         confidence = "Identity confirmed · mode documented" if self.preset.model and self.preset.mode != "Unknown" else (
@@ -411,7 +413,7 @@ class Auralis(QMainWindow):
         self.update_intent()
         self.notify("Removed this endpoint's saved mapping and preset")
 
-    def install_preset(self, preset, activate=True):
+    def install_preset(self, preset, activate=True, refresh_editor=True):
         if not self.endpoint:
             self.notify("Select a Windows output first")
             return False
@@ -425,7 +427,9 @@ class Auralis(QMainWindow):
         self.preset = preset
         self.bypass.setChecked(not activate or not (preset.filters or preset.preference_filters
                                                   or preset.spatial or any(preset.delay_ms)))
-        self.eq.set_preset(preset)
+        self.session_bypass = not activate
+        if refresh_editor:
+            self.eq.set_preset(preset)
         self.update_intent()
         return True
 
@@ -496,6 +500,10 @@ class Auralis(QMainWindow):
         if self.player:
             self.player.intent = (self.preset, self.volume_db, bypass or self.audio_neutral)
         self.repaint_route()
+
+    def click_bypass(self):
+        self.session_bypass = self.bypass.isChecked()
+        self.update_intent()
 
     def tick(self):
         self.refresh_tick += 1

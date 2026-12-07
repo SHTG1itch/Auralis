@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Auralis" Manufacturer="Auralis" Version="0.1.0"
+           UpgradeCode="C196415C-78BD-49D7-A33F-B58A493A1827" Scope="perMachine">
+    <SummaryInformation Description="Auralis local audio calibration" />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Auralis" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AuralisMenu" Name="Auralis" />
+    </StandardDirectory>
+    <Component Directory="AuralisMenu" Id="AuralisShortcut">
+      <Shortcut Id="LaunchAuralis" Name="Auralis" Target="[INSTALLFOLDER]Auralis.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="RemoveAuralisMenu" On="uninstall" />
+      <RegistryValue Root="HKLM" Key="Software\Auralis" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Feature Id="AuralisApp" Title="Auralis" Level="1">
+      <Files Directory="INSTALLFOLDER" Include="$(var.Payload)\**" />
+      <ComponentRef Id="AuralisShortcut" />
+    </Feature>
+  </Package>
+</Wix>

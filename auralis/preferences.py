@@ -3,9 +3,6 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import minimize
-from scipy.signal import sosfilt
-from scipy.special import expit
 
 from .dsp import Filter, compile_sos, response_db
 
@@ -42,7 +39,9 @@ def new_pair(history, rng):
     trials = [trial for trial in history if trial.get("choice") != "skip"]
     held_out = len(trials) % 5 == 4 and bool(trials)
     if held_out:
-        sample = next((t for t in reversed(trials) if not t.get("held_out") and t.get("choice") in {"A", "B"}), None)
+        recent = [t for t in trials[-4:] if not t.get("held_out") and t.get("choice") in {"A", "B"}]
+        repeat_index = len(trials) // 5
+        sample = recent[repeat_index % len(recent)] if recent else None
         if sample is not None:
             a, b = np.asarray(sample["a"]), np.asarray(sample["b"])
         else:
@@ -74,6 +73,9 @@ def estimate(trials):
     usable = [t for t in trials if t.get("choice") in {"A", "B", "indifferent"}]
     if not usable:
         return Estimate(np.zeros(4), np.full(4, 1 / np.sqrt(RIDGE)), 0, 0, None, None, None)
+    from scipy.optimize import minimize
+    from scipy.special import expit
+
     a = np.asarray([t["a"] for t in usable], dtype=float)
     b = np.asarray([t["b"] for t in usable], dtype=float)
     delta = (a - b) / TEMPERATURE
@@ -120,6 +122,8 @@ def practice_signal(rate=48_000, seconds=5, seed=126):
 
 
 def render_pair(source, rate, pair, base=()):
+    from scipy.signal import sosfilt
+
     sample = np.asarray(source, dtype=np.float32)
     if sample.ndim == 1:
         sample = np.column_stack((sample, sample))

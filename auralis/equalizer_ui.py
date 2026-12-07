@@ -109,7 +109,7 @@ class EqualizerPage:
         self.reload_curves()
 
     def reload_curves(self):
-        self.saved = {key: curve for key, curve in self.host.db.curves().items() if curve.form != "room"}
+        self.saved = self.host.db.curves("over-ear", "in-ear", "synthetic")
         for combo, prompt, demo_key, demo_name, bundled in (
             (self.reference, "Select measurement…", "demo-ref", self.demo_reference.name,
              {key: row.reference for key, row in self.catalog.items()}),
@@ -154,10 +154,13 @@ class EqualizerPage:
         self.clear_fit()
 
     def clear_fit(self):
+        had_fit = self.fit_selection is not None
         self.fit = None
         self.fit_selection = None
         self.serial += 1
         self.bands.setText("")
+        if had_fit:
+            self.show_preset(self.host.preset)
         self.redraw()
 
     def demo(self):
@@ -180,17 +183,19 @@ class EqualizerPage:
 
         def fit():
             selected = tone_target(target, (bass, 0, 0, treble), rate) if bass or treble else target
-            return fit_eq(measurement, selected, rate, count)
+            return fit_eq(measurement, selected, rate, count), selected
 
-        def show(result):
+        def show(answer):
             self.fit_button.setEnabled(True)
             if revision != self.serial:
                 return
+            result, selected = answer
             self.fit = result
-            self.fit_selection = (measurement, target.name + (" + tone" if bass or treble else ""))
+            self.fit_selection = (measurement, selected)
             self.bands.setText("\n".join(result.warnings))
             self.show_preset(Preset(measurement.name + " correction", result.filters, result.preamp,
-                                    mode=measurement.mode, reference=measurement.source, target=self.fit_selection[1]))
+                                    mode=measurement.mode, reference=measurement.source, target=selected.name,
+                                    source_sha256=measurement.source_hash, target_sha256=selected.source_hash))
             self.host.notify("Correction ready for review")
 
         def failed(message):
@@ -255,7 +260,9 @@ class EqualizerPage:
             else:
                 series = (("Reference", f, fit.reference, GOLD), ("Target", f, fit.target, BLUE),
                           ("Predicted", f, corrected, MINT))
-            self.plot.show_series(*series)
+            uncertainty = fit.uncertainty_db
+            center = fit.target - fit.reference if self.signed.isChecked() else fit.reference
+            self.plot.show_series(*series, ribbon=(f, center, uncertainty, GOLD) if uncertainty is not None else None)
             self.result.setText(f"Weighted error {fit.before:.2f} → {after:.2f} dB RMS · octave baseline {fit.octave:.2f} dB\n"
                                 f"Log-band coverage {fit.coverage:.0%} · alignment offset {fit.offset:+.1f} dB · applied preamp {preamp:.1f} dB")
             band_values = []
@@ -263,7 +270,8 @@ class EqualizerPage:
                 indexes = (f >= low) & (f < high)
                 current = np.average((fit.target - corrected)[indexes], weights=fit.weights[indexes])
                 band_values.append(f"{low}–{high} Hz {before:+.1f} → {current:+.1f} dB")
-            self.bands.setText("  ·  ".join(band_values) + ("\n" + "\n".join(fit.warnings) if fit.warnings else ""))
+            notes = (*fit.warnings, "Shading shows reported reference uncertainty.") if uncertainty is not None else fit.warnings
+            self.bands.setText("  ·  ".join(band_values) + ("\n" + "\n".join(notes) if notes else ""))
         else:
             f = np.geomspace(20, min(20_000, 0.45 * rate), 350)
             self.plot.show_series(("EQ transfer", f, response_db(sos, f, rate), PURPLE))
@@ -302,24 +310,25 @@ class EqualizerPage:
             measurement, target = self.fit_selection
             if measurement.form == "synthetic":
                 return self.host.notify("Synthetic demo curves are for preview. Import your measurement to apply a correction.")
-            if not current.model or current.mode == "Unknown":
+            if not current.model or current.mode.casefold() == "unknown":
                 return self.host.notify("Confirm this endpoint's model and operating mode on the Devices page first")
             entry = next((item for item in self.catalog.values() if item.reference is measurement), None)
             if entry and not entry.matches(current.model):
                 return self.host.notify(f"This reference requires the confirmed device model {entry.name}")
-            if entry and "bluetooth" in current.mode.casefold():
+            if entry and ("wired" not in current.mode.casefold() or "bluetooth" in current.mode.casefold()):
                 return self.host.notify("This reference is wired and passive. Confirm the correct wired operating mode before applying it.")
             message = (f"Apply {measurement.name} to {current.model}?\n\n"
                        f"Reference settings: {measurement.mode}\nEndpoint settings: {current.mode}\n\n"
                        "Confirm that the reference model, rig and operating mode are appropriate and the vendor EQ is as documented.")
             if QMessageBox.question(self.host, "Confirm reference suitability", message) != QMessageBox.StandardButton.Yes:
                 return
-            draft = replace(draft, reference=measurement.source, target=target)
+            draft = replace(draft, reference=measurement.source, target=target.name,
+                            source_sha256=measurement.source_hash, target_sha256=target.source_hash)
         elif not draft.filters and not draft.spatial and not any(draft.delay_ms):
             draft = replace(draft, name="Bypass")
         elif draft.name == "Bypass":
             draft = replace(draft, name="Manual equalizer")
-        if self.host.install_preset(replace(draft, model=current.model, mode=current.mode)):
+        if self.host.install_preset(replace(draft, model=current.model, mode=current.mode), refresh_editor=False):
             self.host.notify("Saved the preset to the selected output")
 
     def import_curve(self):
@@ -395,14 +404,15 @@ class EqualizerPage:
             self.reload_curves()
 
     def import_preset(self):
-        filename, _ = QFileDialog.getOpenFileName(self.host, "Import Auralis preset", "", "Auralis preset (*.json)")
+        filename, _ = QFileDialog.getOpenFileName(self.host, "Import preset", "", "Presets (*.json *.txt)")
         if filename:
             try:
                 with Path(filename).open(encoding="utf-8-sig") as handle:
                     text = handle.read(131073)
                 if len(text) > 131072:
                     raise ValueError("Preset is too large")
-                self.set_preset(Preset.unpack(text))
+                preset = Preset.unpack(text) if Path(filename).suffix.casefold() == ".json" else Preset.from_peq(text, Path(filename).stem)
+                self.set_preset(preset)
             except (OSError, TypeError, KeyError, ValueError) as error:
                 self.host.notify(f"Could not import preset: {error}")
 
@@ -411,6 +421,8 @@ class EqualizerPage:
             draft = self.draft()
         except ValueError as error:
             return self.host.notify(str(error))
+        if self.fit_selection and self.fit_selection[0].form == "synthetic":
+            return self.host.notify("The simulated correction is for preview. Import a device reference to export a preset.")
         filename, filetype = QFileDialog.getSaveFileName(self.host, "Export preset", "auralis-preset.json",
                                                          "Auralis preset (*.json);;Human-readable PEQ (*.txt)")
         if filename:

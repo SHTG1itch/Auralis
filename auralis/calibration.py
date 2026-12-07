@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
-from scipy.optimize import least_squares, lsq_linear
 
 from .curves import Curve
 from .dsp import Filter, compile_sos, response_db, safe_preamp
@@ -33,6 +31,7 @@ class Fit:
     preamp: float
     coverage: float
     warnings: tuple[str, ...]
+    uncertainty_db: np.ndarray | None = None
 
     @property
     def bands(self):
@@ -46,6 +45,9 @@ class Fit:
 
 def fit_eq(measurement: Curve, target: Curve, rate: int = 48_000, count: int = 6,
            room: bool = False, regularize: bool = True) -> Fit:
+    from scipy.ndimage import gaussian_filter1d
+    from scipy.optimize import least_squares, lsq_linear
+
     for key in ("rig", "convention", "form"):
         if getattr(measurement, key).casefold() != getattr(target, key).casefold():
             raise ValueError(f"Incompatible {key} between measurement and target")
@@ -154,8 +156,10 @@ def fit_eq(measurement: Curve, target: Curve, rate: int = 48_000, count: int = 6
     coverage = float(np.log(high / low) / np.log(band_high / band_low))
     if coverage < 0.8:
         warnings.append("Reference and target have limited overlap")
+    uncertainty = None if measurement.uncertainty is None else np.interp(log_f, np.log(measurement.frequency),
+                                                                         measurement.uncertainty)
     return Fit(filters, f, ref, goal, corrected, weights, offset, before, after, octave,
-               safe_preamp(sos, rate), coverage, tuple(warnings))
+               safe_preamp(sos, rate), coverage, tuple(warnings), uncertainty)
 
 
 def demo_curves(rate=48_000):
