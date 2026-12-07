@@ -35,6 +35,9 @@ Reproduce the numerical results with `python -m research.experiments` or the [re
 | Local FLAC | 48,000 frames of a 48 kHz silent FLAC delivered to the USB headset at a 96 kHz endpoint mix rate. Zero underruns. |
 | Native DSP | Compared impulse response against SciPy. Checked exact settled float bypass, linked-guard stress, delay, and stability across tested rates. |
 | Packaged application | Loaded the frozen Qt application, Windows audio DLL, catalog, and all seven screens. |
+| Route recovery | Deliberately passed a missing endpoint into the running desktop with silent playback. The source resumed at frame 15,840 on the USB output with its saved preset and zero reported underruns. The endpoint disappearance was simulated. |
 | Hardware still needed | Bluetooth transitions and ANC/vendor EQ modes, calibrated microphone and physical before/after remeasurement, and physical unplug recovery across devices. |
 
 The 30-minute benchmark uses a paced synthetic signal and ten filters on the installed VB-Audio Virtual Cable render endpoint. It measures host processing on that route at 48 kHz. It separates native render work, full test-process CPU, process peak working set and underruns from operating-system buffering and end-to-end audio latency. Reproduce it with `python -m scripts.benchmark_audio --seconds 1800`.
+
+In a separate source-run desktop probe, the peak working set reached about 78 MiB at startup and 133 MiB after the first EQ fit loaded the numerical optimizer. These readings include Python, Qt and the numerical libraries.
