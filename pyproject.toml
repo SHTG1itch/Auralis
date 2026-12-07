@@ -14,3 +14,6 @@ auralis = "auralis.desktop:main"
 
 [tool.setuptools.packages.find]
 include = ["auralis*"]
+
+[tool.setuptools.package-data]
+auralis = ["data/*.json", "*.dll"]
