@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
-import re
 import sqlite3
 
 from .curves import Curve
@@ -23,12 +22,14 @@ class Preset:
     spatial: float = 0
     delay_ms: tuple[float, float] = (0, 0)
     version: int = 1
+    preference_filters: tuple[Filter, ...] = ()
+    preference_context: str = ""
 
     def pipeline(self, rate):
         if (self.version != 1 or not self.name.strip() or not 0 <= self.spatial <= 0.25
                 or len(self.delay_ms) != 2 or not all(0 <= value <= 30 for value in self.delay_ms)):
             raise ValueError("Unsupported or invalid preset")
-        sos = compile_sos(self.filters, rate)
+        sos = compile_sos(self.filters + self.preference_filters, rate)
         # Widening uses M +/- (1 + width) S, whose stereo peak bound is 1 + width.
         from math import log10
         return sos, safe_preamp(sos, rate, self.preamp) - 20 * log10(1 + self.spatial)
@@ -42,6 +43,7 @@ class Preset:
         if raw.get("version") != 1:
             raise ValueError("Unsupported preset version")
         raw["filters"] = tuple(Filter(**row) for row in raw["filters"])
+        raw["preference_filters"] = tuple(Filter(**row) for row in raw.get("preference_filters", ()))
         raw["delay_ms"] = tuple(raw.get("delay_ms", (0, 0)))
         preset = cls(**raw)
         preset.pipeline(48_000)
@@ -52,7 +54,7 @@ class Preset:
         types = {"bell": "PK", "low_shelf": "LS", "high_shelf": "HS",
                  "low_pass": "LPQ", "high_pass": "HPQ"}
         lines = [f"Preamp: {preamp:.2f} dB"]
-        for index, band in enumerate(self.filters, 1):
+        for index, band in enumerate(self.filters + self.preference_filters, 1):
             settings = f"Gain {band.gain:.2f} dB Q {band.q:.3f}"
             if band.kind.endswith("pass"):
                 settings = f"Q {band.q:.3f}"
@@ -66,13 +68,16 @@ MODELS = {"wh1000xm4c": "Sony WH-1000XM4C", "wh1000xm4": "Sony WH-1000XM4"}
 
 
 def model_candidates(name):
-    normalized = re.sub(r"[^a-z0-9]", "", name.lower())
+    from .catalog import bundled_catalog, normalized
+
+    cleaned = normalized(name)
     for alias, model in MODELS.items():
-        if alias in normalized:
+        if alias in cleaned:
             return (model,)
-    if "1000xm" in normalized:
+    if "1000xm" in cleaned:
         return tuple(MODELS.values())
-    return ()
+    return tuple(entry.name for entry in bundled_catalog()[0].values()
+                 if any(normalized(alias) in cleaned for alias in (entry.name, *entry.aliases)))
 
 
 class Library:
@@ -90,6 +95,7 @@ class Library:
                 CREATE TABLE IF NOT EXISTS contexts (
                     name TEXT PRIMARY KEY, notes TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
             """)
 
     @contextmanager
@@ -157,3 +163,12 @@ class Library:
     def contexts(self):
         with self.connect() as db:
             return dict(db.execute("SELECT name, notes FROM contexts ORDER BY name"))
+
+    def setting(self, key):
+        with self.connect() as db:
+            row = db.execute("SELECT data FROM settings WHERE key = ?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def save_setting(self, key, data):
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, json.dumps(data, allow_nan=False)))

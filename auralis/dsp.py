@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from math import cos, isfinite, pi, sin, sqrt
 
 import numpy as np
-from scipy.signal import sosfreqz
 
 
 MAX_FILTERS = 24
@@ -63,9 +62,10 @@ def compile_sos(filters: tuple[Filter, ...], rate: int) -> np.ndarray:
 
 
 def response_db(sos: np.ndarray, frequency: np.ndarray, rate: int) -> np.ndarray:
-    if len(sos) == 0:
-        return np.zeros_like(frequency, dtype=float)
-    _, transfer = sosfreqz(sos, worN=frequency, fs=rate)
+    transfer = np.ones_like(frequency, dtype=np.complex128)
+    z = np.exp(-2j * pi * frequency / rate)
+    for b0, b1, b2, _, a1, a2 in sos:
+        transfer *= (b0 + z * (b1 + z * b2)) / (1 + z * (a1 + z * a2))
     return 20 * np.log10(np.maximum(abs(transfer), 1e-12))
 
 
