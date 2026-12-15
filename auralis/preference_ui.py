@@ -92,6 +92,8 @@ class PreferencePage:
         error = ", ".join(f"±{value:.1f}" for value in result.uncertainty)
         scores = (f"Held-out choices {result.accuracy:.0%} · fixed {result.baseline:.0%} · majority {result.majority:.0%}"
                   if result.held_out else "Held-out comparison becomes available after a repeated trial.")
+        if result.held_out >= 4 and result.accuracy <= max(result.baseline, result.majority):
+            scores += "\nChoices are still inconsistent with the learned tone."
         self.details.setText(f"Training choices {result.trials} · held-out repeats {result.held_out}\n"
                              f"Estimated standard errors (dB): {error}\n{scores}")
 
@@ -176,8 +178,8 @@ class PreferencePage:
         if not self.host.endpoint:
             return self.host.notify("Select an output before applying learned preferences")
         result = estimate(self.history())
-        if not result.trials:
-            return self.host.notify("Complete listening trials before applying a learned tone")
+        if result.trials < 4:
+            return self.host.notify("Complete four listening choices before applying a learned tone")
         preset = replace(self.host.preset, preference_filters=tone_filters(result.theta), preference_context=self.key()[1])
         if self.host.install_preset(preset):
             self.host.notify("Applied learned tone with automatic headroom")

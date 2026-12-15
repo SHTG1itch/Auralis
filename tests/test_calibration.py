@@ -63,6 +63,16 @@ class CalibrationTest(unittest.TestCase):
             self.assertIsNone(db.preset("a"))
             self.assertEqual(model_candidates("Headphones (WH-1000XM4C)"), ("Sony WH-1000XM4C",))
 
+    def test_portable_peq_text(self):
+        preset = Preset.from_peq("Preamp: -5.5 dB\nFilter 1: ON PK Fc 350 Hz Gain -4 dB Q 1.2\n"
+                                 "Filter 2: ON LS Fc 75 Hz Gain 3.5 dB Q 0.70\n", "AutoEq example")
+        self.assertEqual(len(preset.filters), 2)
+        recreated = Preset.from_peq(preset.text(), "export")
+        for p in (preset, recreated):
+            self.assertLessEqual(p.pipeline(48000)[1], -5.5)
+        with self.assertRaises(ValueError):
+            Preset.from_peq("Filter 1: ON PK Fc 800 Hz Gain 12 dB Q 1", "unsafe")
+
 
 if __name__ == "__main__":
     unittest.main()

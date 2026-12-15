@@ -40,6 +40,11 @@ class ResearchWorkflowTest(unittest.TestCase):
         current, candidates = optimize_placement(room, left, right, seats)
         self.assertLess(candidates[0].score, current.score)
         self.assertAlmostEqual(candidates[0].left[0] + candidates[0].right[0], room.dimensions[0])
+        excluded = (0.9, 1.0, 3.5, 1.8)
+        _, alternatives = optimize_placement(room, left, right, seats, exclusions=[excluded])
+        for candidate in alternatives:
+            for x, y, _ in (candidate.left, candidate.right):
+                self.assertFalse(excluded[0] <= x <= excluded[2] and excluded[1] <= y <= excluded[3])
 
     def test_sweep_recovers_arrival_and_relative_echo(self):
         rate = 48_000

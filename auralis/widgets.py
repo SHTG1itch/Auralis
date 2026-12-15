@@ -129,11 +129,13 @@ class Plot(QWidget):
         self.logarithmic = logarithmic
         self.y_unit = y_unit
         self.series = []
+        self.ribbon = None
         self.cursor = None
         self.setMouseTracking(True)
 
-    def show_series(self, *values):
+    def show_series(self, *values, ribbon=None):
         self.series = values
+        self.ribbon = ribbon
         self.cursor = None
         self.update()
 
@@ -164,6 +166,10 @@ class Plot(QWidget):
             low, high = math.log(low), math.log(high)
         bottom = min(float(np.min(values)) for _, _, values, _ in self.series)
         top = max(float(np.max(values)) for _, _, values, _ in self.series)
+        if self.ribbon:
+            _, center, spread, _ = self.ribbon
+            bottom = min(bottom, float(np.min(center - spread)))
+            top = max(top, float(np.max(center + spread)))
         step = 5 if self.y_unit == "dB" else max(1e-4, (top - bottom) / 4)
         bottom, top = step * math.floor(bottom / step), step * math.ceil(top / step) + step / 4
         if top - bottom < step * 2:
@@ -190,6 +196,17 @@ class Plot(QWidget):
             painter.drawLine(point, QPointF(plot.right(), point.y()))
             painter.setPen(QColor("#97aab8"))
             painter.drawText(QRectF(1, point.y() - 10, 44, 20), Qt.AlignmentFlag.AlignRight, f"{y:.3g}")
+        if self.ribbon:
+            frequency, center, spread, color = self.ribbon
+            path = QPainterPath(xy(frequency[0], center[0] + spread[0]))
+            for fx, upper in zip(frequency[1:], (center + spread)[1:]):
+                path.lineTo(xy(fx, upper))
+            for fx, lower in zip(frequency[::-1], (center - spread)[::-1]):
+                path.lineTo(xy(fx, lower))
+            path.closeSubpath()
+            fill = QColor(color)
+            fill.setAlpha(35)
+            painter.fillPath(path, fill)
         legend_x = plot.left()
         for name, x, y, color in self.series:
             if len(x) > 4200:
@@ -221,8 +238,8 @@ class RoomMap(QWidget):
         self.setAccessibleName("Room pressure and placement map")
         self.scene = None
 
-    def set_scene(self, room, mode, left, right, seats, candidate=None):
-        self.scene = room, mode, left, right, seats, candidate
+    def set_scene(self, room, mode, left, right, seats, candidate=None, exclusions=()):
+        self.scene = room, mode, left, right, seats, candidate, exclusions
         self.update()
 
     def paintEvent(self, event):
@@ -230,7 +247,7 @@ class RoomMap(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        room, mode, left, right, seats, candidate = self.scene
+        room, mode, left, right, seats, candidate, exclusions = self.scene
         width, depth, _ = room.dimensions
         scale = min((self.width() - 40) / width, (self.height() - 48) / depth)
         extent = QRectF((self.width() - width * scale) / 2, 12, width * scale, depth * scale)
@@ -252,6 +269,10 @@ class RoomMap(QWidget):
                 painter.fillRect(QRectF(p.x(), p.y(), extent.width() / nx + 0.3, extent.height() / ny + 0.3), color)
         painter.setPen(QColor("#829dac"))
         painter.drawRect(extent)
+        painter.setPen(QPen(QColor("#9ea3ae"), 1, Qt.PenStyle.DotLine))
+        painter.setBrush(QColor(25, 30, 40, 175))
+        for x0, y0, x1, y1 in exclusions:
+            painter.drawRect(QRectF(point((x0, y0)), point((x1, y1))))
         for caption, location, color in [("L", left, MINT), ("R", right, MINT),
                                           *((str(i), s, BLUE) for i, s in enumerate(seats, 1))]:
             center = point(location)

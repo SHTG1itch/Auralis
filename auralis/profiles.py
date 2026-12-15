@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
+import re
 import sqlite3
 
 from .curves import Curve
@@ -24,6 +25,8 @@ class Preset:
     version: int = 1
     preference_filters: tuple[Filter, ...] = ()
     preference_context: str = ""
+    source_sha256: str = ""
+    target_sha256: str = ""
 
     def pipeline(self, rate):
         if (self.version != 1 or not self.name.strip() or not 0 <= self.spatial <= 0.25
@@ -62,6 +65,37 @@ class Preset:
                 settings = f"Gain {band.gain:.2f} dB"
             lines.append(f"Filter {index}: ON {types[band.kind]} Fc {band.frequency:.1f} Hz {settings}")
         return "\n".join(lines) + "\n"
+
+    @classmethod
+    def from_peq(cls, text, name):
+        """Read a supported Equalizer APO/AutoEq filter list at the portable safety bounds."""
+        number = r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))"
+        band_pattern = re.compile(rf"Filter\s+\d+\s*:\s*(ON|OFF)\s+(PK|LS|HS|LPQ|HPQ)\s+Fc\s+{number}\s+Hz"
+                                  rf"(?:\s+Gain\s+{number}\s+dB)?(?:\s+Q\s+{number})?", re.I)
+        preamp_pattern = re.compile(rf"Preamp\s*:\s*{number}\s+dB", re.I)
+        kinds = {"PK": "bell", "LS": "low_shelf", "HS": "high_shelf", "LPQ": "low_pass", "HPQ": "high_pass"}
+        filters = []
+        preamp = -3.0
+        for line in text.splitlines():
+            clean = line.partition("#")[0].strip()
+            if not clean:
+                continue
+            if match := preamp_pattern.fullmatch(clean):
+                preamp = float(match[1])
+            elif match := band_pattern.fullmatch(clean):
+                enabled, kind, hz, gain, q = match.groups()
+                kind = kind.upper()
+                if enabled.upper() == "ON":
+                    if (kind == "PK" and (gain is None or q is None)) or (kind.endswith("Q") and q is None):
+                        raise ValueError("Missing gain or Q in PEQ filter")
+                    if kind in {"LS", "HS"} and q is not None and not 0.695 <= float(q) <= 0.715:
+                        raise ValueError("The portable shelf type supports the standard non-resonant slope only")
+                    filters.append(Filter(float(hz), float(q or 0.707), float(gain or 0), kinds[kind]))
+            else:
+                raise ValueError(f"Unsupported PEQ directive: {clean[:85]}")
+        preset = cls(name, tuple(filters), preamp)
+        preset.pipeline(48_000)
+        return preset
 
 
 MODELS = {"wh1000xm4c": "Sony WH-1000XM4C", "wh1000xm4": "Sony WH-1000XM4"}
@@ -131,9 +165,12 @@ class Library:
             db.execute("INSERT OR REPLACE INTO curves VALUES (?, ?)", (curve_id, data))
         return curve_id
 
-    def curves(self):
+    def curves(self, *forms):
         with self.connect() as db:
-            rows = db.execute("SELECT id, data FROM curves ORDER BY rowid").fetchall()
+            sql = "SELECT id, data FROM curves"
+            if forms:
+                sql += " WHERE json_extract(data, '$.form') IN (" + ",".join("?" for _ in forms) + ")"
+            rows = db.execute(sql + " ORDER BY rowid", forms).fetchall()
         return {key: Curve.unpack(data) for key, data in rows}
 
     def remove_curve(self, key):

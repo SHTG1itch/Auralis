@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+import csv
 import threading
 
 import numpy as np
@@ -32,10 +33,12 @@ class ResonancePage(QObject):
         self.host = host
         self.stop = None
         self.measurement = None
+        self.displayed_curve = None
         self.model = None
         self.candidate = None
         self.calculated = None
         self.result_endpoint = None
+        self.result_inputs = None
         self.level_checked = None
         self.geometry_version = 0
         self.status.connect(self.progress)
@@ -51,6 +54,8 @@ class ResonancePage(QObject):
         self.left = field(fields, "Left speaker (x, y, z)", "1.5, 0.75, 1.0")
         self.right = field(fields, "Right speaker (x, y, z)", "3.7, 0.75, 1.0")
         self.ears = field(fields, "Seats (separate with |)", "2.6, 2.6, 1.15 | 2.1, 2.6, 1.15 | 3.1, 2.6, 1.15")
+        self.furniture = field(fields, "Furniture zones")
+        self.furniture.setPlaceholderText("x0, y0, x1, y1 | …")
         self.absorption = field(fields, "Surface absorption", "0.16, 0.16, 0.20, 0.20, 0.30, 0.12")
         self.absorption.setToolTip("Order: x−, x+, y−, y+, floor, ceiling")
         self.temperature = spin(fields, "Temperature (°C)", -10, 50, 1, 20)
@@ -98,7 +103,8 @@ class ResonancePage(QObject):
         self.stop_button.setEnabled(False)
         inside.addLayout(row(button("Play level test", self.level_test), self.measure, self.stop_button))
         inside.addLayout(row(button("Import impulse WAV…", self.import_impulse), button("Import REW response…", self.import_rew),
-                             button("Save derived response", self.save_measurement)))
+                             button("Save derived response", self.save_measurement),
+                             button("Export CSV…", self.export_response)))
         self.measurement_info = label("Record with a measurement mic or import a room response. Keep Windows mic enhancements and automatic gain control off where possible. Levels are relative.", "hint", True)
         inside.addWidget(self.measurement_info)
         self.measurement_view = QComboBox()
@@ -137,6 +143,7 @@ class ResonancePage(QObject):
             self.units.blockSignals(False)
             for name in ("dims", "left", "right", "ears", "absorption"):
                 getattr(self, name).setText(settings[name])
+            self.furniture.setText(settings.get("furniture", ""))
             for name in ("temperature", "toe", "clearance", "shift"):
                 getattr(self, name).setValue(settings[name])
         self.refresh_model()
@@ -151,9 +158,10 @@ class ResonancePage(QObject):
 
     def convert_units(self, index):
         scale = 1 / 0.3048 if index == 1 else 0.3048
-        for field_ in (self.dims, self.left, self.right, self.ears):
+        for field_ in (self.dims, self.left, self.right, self.ears, self.furniture):
             try:
-                points = [triplet(group) for group in field_.text().split("|") if group.strip()]
+                count = 4 if field_ is self.furniture else 3
+                points = [triplet(group, count) for group in field_.text().split("|") if group.strip()]
             except ValueError:
                 continue
             field_.setText(" | ".join(", ".join(f"{point * scale:.5g}" for point in group) for group in points))
@@ -174,9 +182,20 @@ class ResonancePage(QObject):
             room.validate_point(position)
         return room, left, right, seats
 
+    def furniture_zones(self, room):
+        scale = 0.3048 if self.units.currentIndex() else 1.0
+        zones = [tuple(scale * number for number in triplet(text, 4))
+                 for text in self.furniture.text().split("|") if text.strip()]
+        width, depth, _ = room.dimensions
+        if len(zones) > 12 or any(not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= depth)
+                              for x0, y0, x1, y1 in zones):
+            raise ValueError("Furniture zones need ordered x0, y0, x1, y1 coordinates inside the room")
+        return zones
+
     def refresh_model(self):
         try:
-            self.model = room, left, right, seats = self.geometry()
+            room, left, right, seats = self.geometry()
+            self.model = room, left, right, seats, self.furniture_zones(room)
         except ValueError as error:
             return self.host.notify(str(error))
         self.geometry_version += 1
@@ -204,22 +223,24 @@ class ResonancePage(QObject):
 
     def save_model(self):
         if self.refresh_model():
-            settings = {name: getattr(self, name).text() for name in ("dims", "left", "right", "ears", "absorption")}
+            settings = {name: getattr(self, name).text() for name in ("dims", "left", "right", "ears", "absorption", "furniture")}
             settings.update({name: getattr(self, name).value() for name in ("temperature", "toe", "clearance", "shift")})
             settings["units"] = self.units.currentIndex()
             self.host.db.save_setting("room", settings)
 
     def update_map(self):
         if self.model:
-            room, left, right, seats = self.model
-            self.map.set_scene(room, self.mode_choice.currentData(), left, right, seats, self.candidate)
+            room, left, right, seats, zones = self.model
+            self.map.set_scene(room, self.mode_choice.currentData(), left, right, seats, self.candidate, zones)
 
     def optimize(self):
         try:
             geometry = self.geometry()
         except ValueError as error:
             return self.host.notify(str(error))
-        self.refresh_model()
+        if not self.refresh_model():
+            return
+        zones = self.model[-1]
         version = self.geometry_version
         clearance, shift = self.clearance.value(), self.shift.value()
         self.optimize_button.setEnabled(False)
@@ -250,7 +271,7 @@ class ResonancePage(QObject):
             self.optimize_button.setEnabled(True)
             self.placement.setText(message)
 
-        self.host.submit(lambda: optimize_placement(*geometry, clearance, shift), completed, failed)
+        self.host.submit(lambda: optimize_placement(*geometry, clearance, shift, zones), completed, failed)
 
     def refresh_inputs(self, endpoints):
         selection = self.input.currentData()
@@ -388,6 +409,9 @@ class ResonancePage(QObject):
         def completed(curve):
             self.host.db.save_curve(curve)
             self.reload_library()
+            self.measurement = None
+            self.displayed_curve = curve
+            self.measurement_view.setCurrentIndex(0)
             plot = self.measurement_plot
             plot.logarithmic, plot.y_unit = True, "dB"
             plot.show_series((curve.name, curve.frequency, curve.db, BLUE))
@@ -399,6 +423,7 @@ class ResonancePage(QObject):
         data = self.measurement
         if data is None:
             return
+        self.displayed_curve = data.curve
         mode = self.measurement_view.currentIndex()
         plot = self.measurement_plot
         plot.logarithmic = mode == 0
@@ -417,8 +442,11 @@ class ResonancePage(QObject):
         else:
             plot.show_series((data.curve.name, data.curve.frequency, data.curve.db, MINT))
         rt = f"{data.rt60:.2f} s" if data.rt60 is not None else "unavailable"
+        modeled_rt = self.model[0].sabine() if self.model else None
+        comparison = f" · Sabine model {modeled_rt:.2f} s" if modeled_rt else ""
         floor = f"{data.noise_dbfs:.1f} dBFS" if data.noise_dbfs is not None else "unavailable"
-        self.progress(f"Arrival {data.arrival_ms:.2f} ms from capture start · noise {floor} · T20→RT60 {rt}\n" + "\n".join(data.warnings))
+        self.progress(f"Arrival {data.arrival_ms:.2f} ms from capture start · noise {floor} · T20→RT60 {rt}{comparison}\n"
+                      + "\n".join(data.warnings))
 
     def save_measurement(self):
         if self.measurement is None:
@@ -429,9 +457,25 @@ class ResonancePage(QObject):
         self.reload_library()
         self.host.notify("Saved derived frequency response to the local library")
 
+    def export_response(self):
+        curve = self.displayed_curve
+        if curve is None:
+            return self.host.notify("Record or import a room response first")
+        filename, _ = QFileDialog.getSaveFileName(self.host, "Export room response", "room-response.csv", "CSV (*.csv)")
+        if not filename:
+            return
+        try:
+            with Path(filename).open("w", encoding="utf-8", newline="") as output:
+                writer = csv.writer(output)
+                writer.writerow(("frequency_hz", "spl_db"))
+                writer.writerows(zip(curve.frequency, curve.db))
+            self.host.notify("Exported the relative room response")
+        except OSError as error:
+            self.host.notify(str(error))
+
     def reload_library(self):
         self.library.clear()
-        self.saved = {key: curve for key, curve in self.host.db.curves().items() if curve.form == "room"}
+        self.saved = self.host.db.curves("room")
         for key, curve in self.saved.items():
             item = QListWidgetItem(f"{curve.name} · {curve.source}")
             item.setData(Qt.ItemDataRole.UserRole, key)
@@ -450,7 +494,8 @@ class ResonancePage(QObject):
             self.reload_library()
 
     def fit_room(self):
-        selection = [self.saved[key] for key in self.selected()]
+        keys = self.selected()
+        selection = [self.saved[key] for key in keys]
         if not selection:
             return self.host.notify("Select one or more room measurements")
         endpoint = self.host.endpoint
@@ -462,9 +507,11 @@ class ResonancePage(QObject):
             self.eq_button.setEnabled(True)
             self.calculated = result
             self.result_endpoint = endpoint.id if endpoint else None
+            self.result_inputs = (frozenset(keys), tilt)
             f = result.frequency
+            shading = (f, result.reference, result.uncertainty_db, GOLD) if result.uncertainty_db is not None else None
             self.eq_plot.show_series(("Seats", f, result.reference, GOLD), ("House curve", f, result.target, BLUE),
-                                     ("Predicted", f, result.corrected, MINT))
+                                     ("Predicted", f, result.corrected, MINT), ribbon=shading)
             self.eq_info.setText(f"{len(selection)} response(s) · {result.before:.2f} → {result.after:.2f} dB RMS · {result.coverage:.0%} band coverage\n"
                                  + "\n".join(result.warnings))
 
@@ -479,6 +526,8 @@ class ResonancePage(QObject):
 
         if not self.calculated or not self.host.endpoint or self.host.endpoint.id != self.result_endpoint:
             return self.host.notify("Fit the room EQ for the selected output first")
+        if self.result_inputs != (frozenset(self.selected()), self.tilt.value()):
+            return self.host.notify("Refit with the current measurements and house curve first")
         result = self.calculated
         filters = result.filters
         crossover = self.crossover.value()
