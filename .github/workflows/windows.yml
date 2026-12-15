@@ -40,7 +40,7 @@ jobs:
         run: |
           ./scripts/package.ps1 -Python (Get-Command python).Source
           $process = Start-Process -FilePath ./dist/Auralis/Auralis.exe -ArgumentList '--smoke build/packaged-smoke.txt' -PassThru -WindowStyle Hidden
-          if (-not $process.WaitForExit(60_000) -or $process.ExitCode -ne 0) { throw 'Frozen app smoke check failed.' }
+          if (-not $process.WaitForExit(60000) -or $process.ExitCode -ne 0) { throw 'Frozen app smoke check failed.' }
           Get-Content build/packaged-smoke.txt
           (Get-FileHash dist/Auralis-0.1.0-x64.msi -Algorithm SHA256).Hash | Out-File -Encoding ascii dist/Auralis-0.1.0-x64.msi.sha256
       - uses: actions/upload-artifact@v6

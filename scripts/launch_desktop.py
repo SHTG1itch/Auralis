@@ -11,7 +11,7 @@ if __name__ == "__main__":
         import tempfile
 
         from PySide6.QtWidgets import QApplication
-        from auralis.audio import enumerate_endpoints
+        from auralis.audio import AudioError, enumerate_endpoints, library
         from auralis.catalog import bundled_catalog
 
         destination = Path(sys.argv[2])
@@ -20,8 +20,12 @@ if __name__ == "__main__":
             window = Auralis(Path(tmp) / "app.sqlite3")
             assert window.pages.count() == 7
             assert len(bundled_catalog()[0]) == 3
-            endpoints = enumerate_endpoints()
+            library()
+            try:
+                endpoint_status = f"{len(enumerate_endpoints())} active endpoints"
+            except AudioError:
+                endpoint_status = "Windows endpoint service unavailable on this host"
             window.close()
-            destination.write_text(f"7 pages, 3 licensed references, {len(endpoints)} active endpoints\n", encoding="utf-8")
+            destination.write_text(f"7 pages, 3 licensed references, {endpoint_status}\n", encoding="utf-8")
     else:
         sys.exit(main())
