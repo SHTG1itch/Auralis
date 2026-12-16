@@ -2,6 +2,8 @@
 
 Local checks used Windows 11 build 22631, AMD Ryzen 7 7840HS, Python 3.14.0, NumPy 2.5.5, SciPy 1.18.1, PySide6 6.12.1 and SoundFile 0.14.0. The Windows CI matrix uses a separate Python and runner image to catch packaging mismatches.
 
+The independent Windows CI run passed native compilation, 13 tests, the research runner, installer packaging and the frozen application smoke check. [GitHub Actions run](https://github.com/SHTG1itch/Auralis/actions/runs/47747751467)
+
 ## Headphone fitting
 
 All three measured examples are SBAF samples from the pinned CC BY 4.0 catalog. The comparison uses the matching SBAF compensated target and weighted RMS over their common 20 Hz–20 kHz band. Results describe predicted response at the fixture.
@@ -33,11 +35,28 @@ Reproduce the numerical results with `python -m research.experiments` or the [re
 | Enumerate active endpoints | Eight active endpoints across a built-in HDMI output, Realtek speakers, USB headset, virtual cable pairs and microphone inputs. Windows notification registration succeeded. |
 | Local WAV | 44,100 frames of a 44.1 kHz silent WAV delivered to the built-in HDMI output in shared mode. Zero underruns. |
 | Local FLAC | 48,000 frames of a 48 kHz silent FLAC delivered to the USB headset at a 96 kHz endpoint mix rate. Zero underruns. |
+| Virtual input to physical output | Auralis read its own generated test signal from the virtual cable and delivered 90,240 frames to the built-in output at −80 dB volume. Zero underruns in this short probe. |
 | Native DSP | Compared impulse response against SciPy. Checked exact settled float bypass, linked-guard stress, delay, and stability across tested rates. |
-| Packaged application | Loaded the frozen Qt application, Windows audio DLL, catalog, and all seven screens. |
+| Packaged application | Extracted the MSI cabinet with WiX, matched all 378 file hashes to the frozen distribution, and launched the extracted app with all seven screens and eight detected endpoints. The local Windows Installer service rejected administrative extraction under the test permissions. |
 | Route recovery | Deliberately passed a missing endpoint into the running desktop with silent playback. The source resumed at frame 15,840 on the USB output with its saved preset and zero reported underruns. The endpoint disappearance was simulated. |
 | Hardware still needed | Bluetooth transitions and ANC/vendor EQ modes, calibrated microphone and physical before/after remeasurement, and physical unplug recovery across devices. |
 
-The 30-minute benchmark uses a paced synthetic signal and ten filters on the installed VB-Audio Virtual Cable render endpoint. It measures host processing on that route at 48 kHz. It separates native render work, full test-process CPU, process peak working set and underruns from operating-system buffering and end-to-end audio latency. Reproduce it with `python -m scripts.benchmark_audio --seconds 1800`.
+## Audio runtime
+
+The 30-minute test used a paced synthetic signal and ten filters on the installed VB-Audio Virtual Cable render endpoint at 48 kHz. The workstation was also building and testing the app during parts of the run. Reproduce it with `python -m scripts.benchmark_audio --seconds 1800`.
+
+| Metric | Result |
+| --- | ---: |
+| Duration | 1,800.01 s |
+| Delivered stereo frames | 86,400,960 |
+| Render work p50 / p95 | ≤40 µs / ≤40 µs |
+| Maximum render work | 410 µs |
+| Summed render work / elapsed time | 0.262% |
+| Test process peak working set | 37.5 MiB |
+| Underruns / limiter frames | 0 / 0 |
+
+The virtual driver reported zero stream latency. End-to-end device latency needs an independent timing measurement. [Raw benchmark result](../research/results/wasapi-48k-30min.json)
+
+The Windows process-time counter reported near-zero CPU time despite the measured render work. A separate 60-second run measured 975.4 process cycles per delivered stereo frame with `QueryProcessCycleTime`, 40 µs p95 render work and zero underruns. CPU cycles include the benchmark feeder and native render thread. Cycle-to-time conversion varies with CPU frequency. [Raw cycle cross-check](../research/results/wasapi-48k-60s-cycles.json)
 
 In a separate source-run desktop probe, the peak working set reached about 78 MiB at startup and 133 MiB after the first EQ fit loaded the numerical optimizer. These readings include Python, Qt and the numerical libraries.
